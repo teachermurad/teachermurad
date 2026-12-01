@@ -903,6 +903,12 @@ function syncBlock(){
         '<div class="acts"><button class="btn pri" type="submit">Отправить ссылку для входа</button>'+
         '<button class="btn" type="button" data-act="sync-reset">Сменить проект</button></div>'+
       '</form>'+
+      '<form data-form="sync-code" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">'+
+        '<div><label class="lab" for="sy-code">Код из письма</label>'+
+        '<input id="sy-code" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" maxlength="6">'+
+        '<p class="muted" style="margin:6px 0 0;font-size:13px">Шесть цифр из письма. Если ссылка в письме не открывается — код всё равно сработает.</p></div>'+
+        '<div class="acts"><button class="btn pri" type="submit">Войти по коду</button></div>'+
+      '</form>'+
       '<p class="muted" style="margin-top:8px;font-size:13px">Придёт письмо со ссылкой. Откройте её на этом устройстве — вход произойдёт сам.</p>';
   }
   var mode={
@@ -1181,6 +1187,22 @@ function handleForm(f){
     if(/service_role/.test(key)||/^sb_secret_/.test(key)){toast('Ключ service_role использовать нельзя');return;}
     ED_SYNC.saveCfg({url:url,key:key});closeModal();
     toast('Подключено. Теперь войдите по почте');
+    return;
+  }
+  if(kind==='sync-code'){
+    var cde=(fd.code||'').replace(/\D/g,'');
+    var ml=((document.querySelector('#sy-mail')||{}).value||'').trim();
+    if(cde.length!==6){toast('Введите 6 цифр из письма');return;}
+    if(!ml){toast('Сначала укажите e-mail');return;}
+    var b2=f.querySelector('button[type="submit"]');
+    if(b2)b2.disabled=true;
+    ED_SYNC.verify(ml,cde).then(function(){
+      closeModal();toast('Вход выполнен');
+      try{var p=ED_SYNC.syncOnce();if(p&&p.catch)p.catch(function(){});}catch(e){}
+    }).catch(function(e){
+      if(b2)b2.disabled=false;
+      toast('Не удалось: '+((e&&e.message)||e));
+    });
     return;
   }
   if(kind==='sync-login'){
@@ -1482,6 +1504,23 @@ var SYNC = (function(){
     });
   }
 
+  function verify(email,code){
+    if(!cfg)return Promise.reject(new Error('Синхронизация не настроена'));
+    return call('/auth/v1/verify',{method:'POST',body:{
+      type:'email',email:String(email||'').trim(),token:String(code||'').trim()
+    }}).then(function(j){
+      if(!j||!j.access_token)throw new Error('Код не подошёл');
+      var em=null;
+      try{em=JSON.parse(atob(j.access_token.split('.')[1])).email;}catch(e){}
+      saveSession({
+        access_token:j.access_token,refresh_token:j.refresh_token,
+        expires_at:j.expires_at||(Math.floor(Date.now()/1000)+(j.expires_in||3600)),
+        email:em||String(email||'').trim()
+      });
+      return session;
+    });
+  }
+
   // Supabase возвращает токены либо прямо в hash адреса, либо через ?code=
   function catchLink(){
     var h='',q='';
@@ -1725,7 +1764,7 @@ var SYNC = (function(){
   return {
     start:start,syncOnce:syncOnce,schedule:schedule,
     status:status,onChange:onChange,
-    login:login,logout:logout,
+    login:login,verify:verify,logout:logout,
     saveCfg:saveCfg,loadCfg:loadCfg,
     isOn:function(){return !!(cfg&&session);}
   };
